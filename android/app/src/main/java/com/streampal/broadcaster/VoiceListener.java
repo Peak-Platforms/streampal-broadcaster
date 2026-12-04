@@ -40,7 +40,7 @@ public class VoiceListener {
 
     public interface Listener { void onStatus(String status); }
 
-    private static final String API_BASE  = "https://live.xsen.fun:8443/api/trigger";
+    private static final String API_BASE  = "https://director.agorabroadcasting.com:8443/api/trigger";
     private static final String MODEL_URL = "https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip";
     private static final String[] WAKE    = {"peak", "peek", "pique"};
     private static final int SAMPLE_RATE  = 16000;
