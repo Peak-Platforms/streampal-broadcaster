@@ -24,6 +24,7 @@ public class RtmpPlugin extends Plugin {
     public static final String ACTION_CONNECTED    = "com.streampal.CONNECTED";
     public static final String ACTION_FAILED       = "com.streampal.FAILED";
     public static final String ACTION_DISCONNECTED = "com.streampal.DISCONNECTED";
+    public static final String ACTION_RECONNECTING = "com.streampal.RECONNECTING";
     public static final String ACTION_STATS        = "com.streampal.STATS";
 
     private BroadcastReceiver eventReceiver;
@@ -92,6 +93,9 @@ public class RtmpPlugin extends Plugin {
                     data.put("status", "failed");
                     data.put("reason", intent.getStringExtra("reason"));
                     notifyListeners("streamEvent", data);
+                } else if (ACTION_RECONNECTING.equals(action)) {
+                    data.put("status", "reconnecting");
+                    notifyListeners("streamEvent", data);
                 } else if (ACTION_DISCONNECTED.equals(action)) {
                     data.put("status", "disconnected");
                     notifyListeners("streamEvent", data);
@@ -112,6 +116,7 @@ public class RtmpPlugin extends Plugin {
         filter.addAction(ACTION_CONNECTED);
         filter.addAction(ACTION_FAILED);
         filter.addAction(ACTION_DISCONNECTED);
+        filter.addAction(ACTION_RECONNECTING);
         filter.addAction(ACTION_STATS);
         filter.addAction(ACTION_RECORD_STATE);
         ContextCompat.registerReceiver(getContext(), eventReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED);

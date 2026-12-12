@@ -59,6 +59,11 @@ public class StreamActivity extends AppCompatActivity
     private BroadcastReceiver controlReceiver;
 
     private static final int PERM_REQUEST = 100;
+    // After a live stream drops, try this many times, this far apart, before giving up.
+    private static final int  RECONNECT_TRIES    = 20;
+    private static final long RECONNECT_DELAY_MS = 5000;
+    private boolean wasConnected = false;
+    private volatile boolean reconnecting = false;
     private OpenGlView openGlView;
 
     private TextView bitrateLabel;
@@ -256,6 +261,8 @@ public class StreamActivity extends AppCompatActivity
 
     @Override public void surfaceChanged(SurfaceHolder h, int f, int w, int ht) {}
     @Override public void surfaceDestroyed(SurfaceHolder holder) {
+        // Leaving the screen ends the stream, including a reconnect in progress.
+        reconnecting = false;
         if (rtmpCamera.isStreaming()) rtmpCamera.stopStream();
         if (rtmpCamera.isOnPreview()) rtmpCamera.stopPreview();
     }
@@ -329,12 +336,14 @@ public class StreamActivity extends AppCompatActivity
 
     private void sendRecordEvent(boolean recording) {
         Intent intent = new Intent(RtmpPlugin.ACTION_RECORD_STATE);
+        intent.setPackage(getPackageName());
         intent.putExtra("recording", recording);
         sendBroadcast(intent);
     }
 
     private void stopStream() {
         isLive = false;
+        reconnecting = false;
         if (voice != null) { voice.stop(); voice = null; }
         stopRecording();
         if (statsTimer != null) { statsTimer.cancel(); statsTimer = null; }
@@ -345,12 +354,30 @@ public class StreamActivity extends AppCompatActivity
     }
 
     @Override public void onConnectionStarted(String url) {}
-    @Override public void onConnectionSuccess() { sendEvent(RtmpPlugin.ACTION_CONNECTED, null); }
+    @Override public void onConnectionSuccess() {
+        wasConnected = true;
+        reconnecting = false;
+        rtmpCamera.getStreamClient().setReTries(RECONNECT_TRIES);
+        sendEvent(RtmpPlugin.ACTION_CONNECTED, null);
+    }
     @Override public void onConnectionFailed(String reason) {
+        // Retry only a stream that had been live; a first connection that fails
+        // (wrong server or key) still reports the error straight away.
+        if (wasConnected && isLive
+                && rtmpCamera.getStreamClient().reTry(RECONNECT_DELAY_MS, reason, null)) {
+            reconnecting = true;
+            sendEvent(RtmpPlugin.ACTION_RECONNECTING, reason);
+            mainHandler.post(() -> {
+                if (bitrateLabel != null) bitrateLabel.setText("Reconnecting\u2026");
+            });
+            return;
+        }
+        reconnecting = false;
         sendEvent(RtmpPlugin.ACTION_FAILED, reason);
         mainHandler.post(this::finish);
     }
     @Override public void onDisconnect() {
+        if (reconnecting) return; // part of a retry, keep the screen open
         sendEvent(RtmpPlugin.ACTION_DISCONNECTED, null);
         mainHandler.post(this::finish);
     }
@@ -368,7 +395,7 @@ public class StreamActivity extends AppCompatActivity
         statsTimer.scheduleAtFixedRate(new TimerTask() {
             @Override
             public void run() {
-                if (!isLive) return;
+                if (!isLive || reconnecting) return;
                 final long currentBitrate = rtmpCamera.getBitrate();
                 mainHandler.post(() -> {
                     if (bitrateLabel != null) {
@@ -376,6 +403,7 @@ public class StreamActivity extends AppCompatActivity
                     }
                 });
                 Intent intent = new Intent(RtmpPlugin.ACTION_STATS);
+                intent.setPackage(getPackageName());
                 intent.putExtra("bitrate", currentBitrate);
                 intent.putExtra("fps",     fps);
                 intent.putExtra("dropped", 0);
@@ -413,6 +441,7 @@ public class StreamActivity extends AppCompatActivity
 
     private void sendEvent(String action, String reason) {
         Intent intent = new Intent(action);
+        intent.setPackage(getPackageName());
         if (reason != null) intent.putExtra("reason", reason);
         sendBroadcast(intent);
     }

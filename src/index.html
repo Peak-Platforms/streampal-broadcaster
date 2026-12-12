@@ -472,12 +472,17 @@ function handleStreamEvent(event) {
     document.getElementById('recordLabel').classList.add('live');
     document.getElementById('duration').classList.remove('hidden');
     document.getElementById('stopBtn').classList.add('visible');
-    startTime = Date.now();
+    // A reconnect keeps the original start time.
+    if (durationTimer) clearInterval(durationTimer); else startTime = Date.now();
     durationTimer = setInterval(updateDuration, 1000);
     document.getElementById('statsBar').style.opacity = '1';
     toast('You are live!');
+  } else if (event.status === 'reconnecting') {
+    setStatus('connecting', 'Reconnecting…');
+    document.getElementById('recordLabel').textContent = 'RECONNECTING…';
   } else if (event.status === 'failed') {
     isLive = false;
+    if (durationTimer) { clearInterval(durationTimer); durationTimer = null; }
     setStatus('error', 'Connection failed');
     resetRecordBtn();
     document.getElementById('stopBtn').classList.remove('visible');
