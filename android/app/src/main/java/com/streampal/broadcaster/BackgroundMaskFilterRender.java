@@ -38,6 +38,10 @@ import java.nio.FloatBuffer;
  */
 public class BackgroundMaskFilterRender extends BaseFilterRender {
 
+  // How far the person area is grown outward, as a fraction of the picture width.
+  // 0.0 = no growth. Bigger hides more lag but shows a wider rim of the real room.
+  private static final float MASK_GROW = 0.012f;
+
   private static final String VERTEX_SHADER =
       "attribute vec4 aPosition;\n"
           + "attribute vec4 aTextureCoord;\n"
@@ -64,7 +68,18 @@ public class BackgroundMaskFilterRender extends BaseFilterRender {
           + "void main() {\n"
           + "  vec4 cam = texture2D(uSampler, vTextureCoord);\n"
           + "  vec4 bg = texture2D(uBackground, vTextureObjectCoord);\n"
-          + "  float m = texture2D(uMask, vTextureObjectCoord).r;\n"
+          + "  float g = " + MASK_GROW + ";\n"
+          + "  vec2 c = vTextureObjectCoord;\n"
+          + "  float m = texture2D(uMask, c).r;\n"
+          // grow the person area outward a little (hides the lag at the edge)
+          + "  m = max(m, texture2D(uMask, c + vec2(g, 0.0)).r);\n"
+          + "  m = max(m, texture2D(uMask, c - vec2(g, 0.0)).r);\n"
+          + "  m = max(m, texture2D(uMask, c + vec2(0.0, g)).r);\n"
+          + "  m = max(m, texture2D(uMask, c - vec2(0.0, g)).r);\n"
+          + "  m = max(m, texture2D(uMask, c + vec2(0.7 * g, 0.7 * g)).r);\n"
+          + "  m = max(m, texture2D(uMask, c - vec2(0.7 * g, 0.7 * g)).r);\n"
+          + "  m = max(m, texture2D(uMask, c + vec2(0.7 * g, -0.7 * g)).r);\n"
+          + "  m = max(m, texture2D(uMask, c + vec2(-0.7 * g, 0.7 * g)).r);\n"
           + "  vec3 outc = mix(bg.rgb, cam.rgb, m);\n"
           + "  if (uDebug > 1.5) {\n"
           // off: plain camera picture
@@ -142,7 +157,7 @@ public class BackgroundMaskFilterRender extends BaseFilterRender {
   // ---- person segmentation (part 2) ----
   private static final String TAG = "BGMASK";
   private static final int SEG_SIZE = 256;          // size of the small picture sent to the AI
-  private static final long SEG_MIN_INTERVAL_MS = 0; // at most ~15 AI updates per second
+  private static final long SEG_MIN_INTERVAL_MS = 66; // at most ~15 AI updates per second
 
   private static final String COPY_VERTEX_SHADER =
       "attribute vec4 aPosition;\n"
