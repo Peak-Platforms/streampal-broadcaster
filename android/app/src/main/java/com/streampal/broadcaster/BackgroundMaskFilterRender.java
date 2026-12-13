@@ -142,7 +142,7 @@ public class BackgroundMaskFilterRender extends BaseFilterRender {
   // ---- person segmentation (part 2) ----
   private static final String TAG = "BGMASK";
   private static final int SEG_SIZE = 256;          // size of the small picture sent to the AI
-  private static final long SEG_MIN_INTERVAL_MS = 66; // at most ~15 AI updates per second
+  private static final long SEG_MIN_INTERVAL_MS = 0; // at most ~15 AI updates per second
 
   private static final String COPY_VERTEX_SHADER =
       "attribute vec4 aPosition;\n"

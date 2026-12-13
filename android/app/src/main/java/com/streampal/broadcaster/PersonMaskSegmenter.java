@@ -31,7 +31,7 @@ public class PersonMaskSegmenter {
   }
 
   // How much of each new result is mixed into the running result (1.0 = no smoothing).
-  private static final float SMOOTH_NEW = 0.7f;
+  private static final float SMOOTH_NEW = 0.9f;
   // Confidence below LOW becomes background, above HIGH becomes person, in between is a soft edge.
   private static final float LOW = 0.30f;
   private static final float HIGH = 0.70f;
