@@ -9,7 +9,9 @@ import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.RectF;
 import android.opengl.GLES20;
+import android.opengl.GLUtils;
 import android.opengl.Matrix;
+import android.util.Log;
 
 import com.pedro.encoder.input.gl.TextureLoader;
 import com.pedro.encoder.input.gl.render.filters.BaseFilterRender;
@@ -27,8 +29,12 @@ import java.nio.FloatBuffer;
  * Where the mask is white the camera image is kept (the person).
  * Where the mask is black the background picture is shown.
  *
- * Part 1: the mask is a fixed test oval (no AI).
- * Part 2 (later): the mask will come from person segmentation.
+ * Part 1: the mask is a fixed test oval (no AI): call setMask(makeTestOvalMask()).
+ * Part 2: call enablePersonSegmentation() and the mask follows the person (AI).
+ *   Every few frames the camera picture is shrunk to 256x256 on the GPU, read back,
+ *   sent to PersonMaskSegmenter, and the mask it returns replaces the old one.
+ *   Because the small picture is taken from the same image this filter draws,
+ *   it always lines up with the output (front/back camera, rotation, mirroring).
  */
 public class BackgroundMaskFilterRender extends BaseFilterRender {
 
@@ -95,6 +101,44 @@ public class BackgroundMaskFilterRender extends BaseFilterRender {
   private final Object lock = new Object();
   private Bitmap pendingBackground = null;
   private Bitmap pendingMask = null;
+  private int maskW = 0;
+  private int maskH = 0;
+
+  // ---- person segmentation (part 2) ----
+  private static final String TAG = "BGMASK";
+  private static final int SEG_SIZE = 256;          // size of the small picture sent to the AI
+  private static final long SEG_MIN_INTERVAL_MS = 66; // at most ~15 AI updates per second
+
+  private static final String COPY_VERTEX_SHADER =
+      "attribute vec4 aPosition;\n"
+          + "attribute vec4 aTextureCoord;\n"
+          + "uniform mat4 uMVPMatrix;\n"
+          + "uniform mat4 uSTMatrix;\n"
+          + "varying vec2 vTextureCoord;\n"
+          + "void main() {\n"
+          + "  gl_Position = uMVPMatrix * aPosition;\n"
+          + "  vTextureCoord = (uSTMatrix * aTextureCoord).xy;\n"
+          + "}\n";
+
+  private static final String COPY_FRAGMENT_SHADER =
+      "precision mediump float;\n"
+          + "uniform sampler2D uSampler;\n"
+          + "varying vec2 vTextureCoord;\n"
+          + "void main() {\n"
+          + "  gl_FragColor = vec4(texture2D(uSampler, vTextureCoord).rgb, 1.0);\n"
+          + "}\n";
+
+  private volatile PersonMaskSegmenter personSegmenter = null;
+  private int copyProgram = -1;
+  private int copyPositionHandle = -1;
+  private int copyTextureHandle = -1;
+  private int copyMVPHandle = -1;
+  private int copySTHandle = -1;
+  private int copySamplerHandle = -1;
+  private int segFbo = -1;
+  private int segTex = -1;
+  private ByteBuffer segReadBuffer = null;
+  private long lastSegNanos = 0;
 
   public BackgroundMaskFilterRender() {
     squareVertex = ByteBuffer.allocateDirect(squareVertexDataFilter.length * FLOAT_SIZE_BYTES)
@@ -127,6 +171,23 @@ public class BackgroundMaskFilterRender extends BaseFilterRender {
     }
   }
 
+  /**
+   * Makes the mask follow the person using AI. Safe to call from the UI thread, before or
+   * after streaming starts. Until the first AI result arrives the whole camera picture is shown.
+   */
+  public void enablePersonSegmentation() {
+    if (personSegmenter != null) return;
+    Bitmap white = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888);
+    white.eraseColor(Color.WHITE);
+    setMask(white);
+    personSegmenter = new PersonMaskSegmenter(new PersonMaskSegmenter.Listener() {
+      @Override
+      public void onMask(Bitmap mask) {
+        setMask(mask);
+      }
+    });
+  }
+
   @Override
   protected void initGlFilter(Context context) {
     program = GlUtil.createProgram(VERTEX_SHADER, FRAGMENT_SHADER);
@@ -142,6 +203,16 @@ public class BackgroundMaskFilterRender extends BaseFilterRender {
 
   @Override
   protected void drawFilter() {
+    // Part 2: grab a small copy of the camera picture for the AI (before our own drawing setup).
+    PersonMaskSegmenter segmenter = personSegmenter;
+    if (segmenter != null) {
+      try {
+        captureForSegmentation(segmenter);
+      } catch (Exception e) {
+        Log.e(TAG, "capture failed", e);
+      }
+    }
+
     Bitmap bg;
     Bitmap mask;
     synchronized (lock) {
@@ -151,7 +222,7 @@ public class BackgroundMaskFilterRender extends BaseFilterRender {
       pendingMask = null;
     }
     if (bg != null) backgroundTex = replaceTexture(backgroundTex, bg);
-    if (mask != null) maskTex = replaceTexture(maskTex, mask);
+    if (mask != null) maskTex = updateMaskTexture(maskTex, mask);
 
     GLES20.glUseProgram(program);
 
@@ -196,7 +267,16 @@ public class BackgroundMaskFilterRender extends BaseFilterRender {
 
   @Override
   public void release() {
+    PersonMaskSegmenter segmenter = personSegmenter;
+    personSegmenter = null;
+    if (segmenter != null) segmenter.close();
     GLES20.glDeleteProgram(program);
+    if (copyProgram > 0) GLES20.glDeleteProgram(copyProgram);
+    copyProgram = -1;
+    if (segFbo > 0) GLES20.glDeleteFramebuffers(1, new int[] { segFbo }, 0);
+    segFbo = -1;
+    deleteTexture(segTex);
+    segTex = -1;
     deleteTexture(backgroundTex);
     deleteTexture(maskTex);
     backgroundTex = -1;
@@ -207,6 +287,116 @@ public class BackgroundMaskFilterRender extends BaseFilterRender {
     deleteTexture(oldTexture);
     int[] ids = textureLoader.load(new Bitmap[] { bitmap });
     return ids[0];
+  }
+
+  /** Replaces the mask picture. Same-size pictures are copied into the existing texture. */
+  private int updateMaskTexture(int oldTexture, Bitmap bitmap) {
+    if (oldTexture > 0 && bitmap.getWidth() == maskW && bitmap.getHeight() == maskH) {
+      GLES20.glActiveTexture(GLES20.GL_TEXTURE2);
+      GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, oldTexture);
+      GLUtils.texSubImage2D(GLES20.GL_TEXTURE_2D, 0, 0, 0, bitmap);
+      bitmap.recycle();
+      return oldTexture;
+    }
+    maskW = bitmap.getWidth();
+    maskH = bitmap.getHeight();
+    return replaceTexture(oldTexture, bitmap);
+  }
+
+  /**
+   * Draws the camera picture (exactly as this filter would) into a 256x256 texture, reads it
+   * back and hands it to the AI. Skips if the AI is still busy or it is too soon.
+   */
+  private void captureForSegmentation(PersonMaskSegmenter segmenter) {
+    if (segmenter.isBusy()) return;
+    long now = System.nanoTime();
+    if ((now - lastSegNanos) / 1000000L < SEG_MIN_INTERVAL_MS) return;
+    lastSegNanos = now;
+
+    if (copyProgram <= 0) {
+      copyProgram = GlUtil.createProgram(COPY_VERTEX_SHADER, COPY_FRAGMENT_SHADER);
+      copyPositionHandle = GLES20.glGetAttribLocation(copyProgram, "aPosition");
+      copyTextureHandle = GLES20.glGetAttribLocation(copyProgram, "aTextureCoord");
+      copyMVPHandle = GLES20.glGetUniformLocation(copyProgram, "uMVPMatrix");
+      copySTHandle = GLES20.glGetUniformLocation(copyProgram, "uSTMatrix");
+      copySamplerHandle = GLES20.glGetUniformLocation(copyProgram, "uSampler");
+    }
+    if (segFbo <= 0) {
+      int[] fbo = new int[1];
+      int[] tex = new int[1];
+      GLES20.glGenFramebuffers(1, fbo, 0);
+      GLES20.glGenTextures(1, tex, 0);
+      GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tex[0]);
+      GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, SEG_SIZE, SEG_SIZE, 0,
+          GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null);
+      GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR);
+      GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR);
+      GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE);
+      GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE);
+      GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fbo[0]);
+      GLES20.glFramebufferTexture2D(GLES20.GL_FRAMEBUFFER, GLES20.GL_COLOR_ATTACHMENT0,
+          GLES20.GL_TEXTURE_2D, tex[0], 0);
+      int status = GLES20.glCheckFramebufferStatus(GLES20.GL_FRAMEBUFFER);
+      if (status != GLES20.GL_FRAMEBUFFER_COMPLETE) {
+        Log.e(TAG, "segmentation framebuffer incomplete: " + status);
+      }
+      segFbo = fbo[0];
+      segTex = tex[0];
+      segReadBuffer = ByteBuffer.allocateDirect(SEG_SIZE * SEG_SIZE * 4)
+          .order(ByteOrder.nativeOrder());
+    }
+
+    // Remember where the normal drawing was going so we can put it back.
+    int[] prevFbo = new int[1];
+    int[] prevViewport = new int[4];
+    GLES20.glGetIntegerv(GLES20.GL_FRAMEBUFFER_BINDING, prevFbo, 0);
+    GLES20.glGetIntegerv(GLES20.GL_VIEWPORT, prevViewport, 0);
+
+    GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, segFbo);
+    GLES20.glViewport(0, 0, SEG_SIZE, SEG_SIZE);
+    GLES20.glUseProgram(copyProgram);
+
+    squareVertex.position(SQUARE_VERTEX_DATA_POS_OFFSET);
+    GLES20.glVertexAttribPointer(copyPositionHandle, 3, GLES20.GL_FLOAT, false,
+        SQUARE_VERTEX_DATA_STRIDE_BYTES, squareVertex);
+    GLES20.glEnableVertexAttribArray(copyPositionHandle);
+    squareVertex.position(SQUARE_VERTEX_DATA_UV_OFFSET);
+    GLES20.glVertexAttribPointer(copyTextureHandle, 2, GLES20.GL_FLOAT, false,
+        SQUARE_VERTEX_DATA_STRIDE_BYTES, squareVertex);
+    GLES20.glEnableVertexAttribArray(copyTextureHandle);
+
+    GLES20.glUniformMatrix4fv(copyMVPHandle, 1, false, MVPMatrix, 0);
+    GLES20.glUniformMatrix4fv(copySTHandle, 1, false, STMatrix, 0);
+    GLES20.glUniform1i(copySamplerHandle, 0);
+    GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
+    GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, previousTexId);
+
+    GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
+
+    segReadBuffer.clear();
+    GLES20.glReadPixels(0, 0, SEG_SIZE, SEG_SIZE, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE,
+        segReadBuffer);
+
+    GLES20.glDisableVertexAttribArray(copyPositionHandle);
+    GLES20.glDisableVertexAttribArray(copyTextureHandle);
+    GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, prevFbo[0]);
+    GLES20.glViewport(prevViewport[0], prevViewport[1], prevViewport[2], prevViewport[3]);
+
+    // GL rows start at the bottom; the AI wants the picture upright, so flip while copying.
+    int[] pixels = new int[SEG_SIZE * SEG_SIZE];
+    for (int y = 0; y < SEG_SIZE; y++) {
+      int srcRow = SEG_SIZE - 1 - y;
+      for (int x = 0; x < SEG_SIZE; x++) {
+        int i = (srcRow * SEG_SIZE + x) * 4;
+        int r = segReadBuffer.get(i) & 0xFF;
+        int g = segReadBuffer.get(i + 1) & 0xFF;
+        int b = segReadBuffer.get(i + 2) & 0xFF;
+        pixels[y * SEG_SIZE + x] = 0xFF000000 | (r << 16) | (g << 8) | b;
+      }
+    }
+    Bitmap small = Bitmap.createBitmap(SEG_SIZE, SEG_SIZE, Bitmap.Config.ARGB_8888);
+    small.setPixels(pixels, 0, SEG_SIZE, 0, 0, SEG_SIZE, SEG_SIZE);
+    segmenter.submit(small);
   }
 
   private void deleteTexture(int texture) {

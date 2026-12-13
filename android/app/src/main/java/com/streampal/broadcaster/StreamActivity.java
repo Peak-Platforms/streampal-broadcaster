@@ -132,7 +132,7 @@ public class StreamActivity extends AppCompatActivity
             try {
                 BackgroundMaskFilterRender bgFilter = new BackgroundMaskFilterRender();
                 bgFilter.setBackground(BackgroundMaskFilterRender.loadFromAssets(this, "test_background.jpg", 1920));
-                bgFilter.setMask(BackgroundMaskFilterRender.makeTestOvalMask());
+                bgFilter.enablePersonSegmentation();
                 rtmpCamera.getGlInterface().setFilter(bgFilter);
             } catch (Exception e) {
                 android.util.Log.e("BGTEST", "background filter failed", e);
