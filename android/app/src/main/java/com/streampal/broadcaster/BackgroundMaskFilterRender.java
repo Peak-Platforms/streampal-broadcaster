@@ -57,13 +57,25 @@ public class BackgroundMaskFilterRender extends BaseFilterRender {
           + "uniform sampler2D uSampler;\n"
           + "uniform sampler2D uBackground;\n"
           + "uniform sampler2D uMask;\n"
+          + "uniform sampler2D uSeg;\n"
+          + "uniform float uDebug;\n"
           + "varying vec2 vTextureCoord;\n"
           + "varying vec2 vTextureObjectCoord;\n"
           + "void main() {\n"
           + "  vec4 cam = texture2D(uSampler, vTextureCoord);\n"
           + "  vec4 bg = texture2D(uBackground, vTextureObjectCoord);\n"
           + "  float m = texture2D(uMask, vTextureObjectCoord).r;\n"
-          + "  gl_FragColor = vec4(mix(bg.rgb, cam.rgb, m), 1.0);\n"
+          + "  vec3 outc = mix(bg.rgb, cam.rgb, m);\n"
+          + "  if (uDebug > 0.5) {\n"
+          // debug view: camera picture with the AI's 'person' area tinted red
+          + "    outc = mix(cam.rgb, vec3(1.0, 0.0, 0.0), 0.55 * m);\n"
+          // top-left inset: the small picture the AI is given
+          + "    if (vTextureObjectCoord.x < 0.3 && vTextureObjectCoord.y < 0.3) {\n"
+          + "      vec2 p = vec2(vTextureObjectCoord.x / 0.3, 1.0 - vTextureObjectCoord.y / 0.3);\n"
+          + "      outc = texture2D(uSeg, p).rgb;\n"
+          + "    }\n"
+          + "  }\n"
+          + "  gl_FragColor = vec4(outc, 1.0);\n"
           + "}\n";
 
   // X, Y, Z, U, V (same layout RootEncoder's own filters use)
@@ -91,6 +103,11 @@ public class BackgroundMaskFilterRender extends BaseFilterRender {
   private int uSamplerHandle = -1;
   private int uBackgroundHandle = -1;
   private int uMaskHandle = -1;
+  private int uSegHandle = -1;
+  private int uDebugHandle = -1;
+
+  // TEMPORARY: shows what the AI sees and finds (red tint = person). Remove after testing.
+  private static final boolean DEBUG_VIEW = true;
 
   private final FloatBuffer objectVertex;
   private final TextureLoader textureLoader = new TextureLoader();
@@ -199,6 +216,8 @@ public class BackgroundMaskFilterRender extends BaseFilterRender {
     uSamplerHandle = GLES20.glGetUniformLocation(program, "uSampler");
     uBackgroundHandle = GLES20.glGetUniformLocation(program, "uBackground");
     uMaskHandle = GLES20.glGetUniformLocation(program, "uMask");
+    uSegHandle = GLES20.glGetUniformLocation(program, "uSeg");
+    uDebugHandle = GLES20.glGetUniformLocation(program, "uDebug");
   }
 
   @Override
@@ -258,6 +277,13 @@ public class BackgroundMaskFilterRender extends BaseFilterRender {
     GLES20.glUniform1i(uMaskHandle, 2);
     GLES20.glActiveTexture(GLES20.GL_TEXTURE2);
     GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, Math.max(maskTex, 0));
+
+    // unit 3: the small picture given to the AI (debug view only)
+    GLES20.glUniform1i(uSegHandle, 3);
+    GLES20.glActiveTexture(GLES20.GL_TEXTURE3);
+    GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, Math.max(segTex, 0));
+    GLES20.glUniform1f(uDebugHandle, DEBUG_VIEW ? 1f : 0f);
+    GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
   }
 
   @Override
