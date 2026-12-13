@@ -66,7 +66,10 @@ public class BackgroundMaskFilterRender extends BaseFilterRender {
           + "  vec4 bg = texture2D(uBackground, vTextureObjectCoord);\n"
           + "  float m = texture2D(uMask, vTextureObjectCoord).r;\n"
           + "  vec3 outc = mix(bg.rgb, cam.rgb, m);\n"
-          + "  if (uDebug > 0.5) {\n"
+          + "  if (uDebug > 1.5) {\n"
+          // off: plain camera picture
+          + "    outc = cam.rgb;\n"
+          + "  } else if (uDebug > 0.5) {\n"
           // debug view: camera picture with the AI's 'person' area tinted red
           + "    outc = mix(cam.rgb, vec3(1.0, 0.0, 0.0), 0.55 * m);\n"
           // top-left inset: the small picture the AI is given
@@ -106,8 +109,23 @@ public class BackgroundMaskFilterRender extends BaseFilterRender {
   private int uSegHandle = -1;
   private int uDebugHandle = -1;
 
-  // TEMPORARY: shows what the AI sees and finds (red tint = person). Remove after testing.
-  private static final boolean DEBUG_VIEW = true;
+  /** Background switched off: plain camera picture, and the AI is not run. */
+  public static final int MODE_OFF = 0;
+  /** Background on: the person stays, everything else is the background picture. */
+  public static final int MODE_BACKGROUND = 1;
+  /** TEMPORARY test view: camera picture, red tint where the AI sees a person. */
+  public static final int MODE_DEBUG = 2;
+
+  private volatile int mode = MODE_OFF;
+
+  /** Switch between MODE_OFF, MODE_BACKGROUND and MODE_DEBUG. Safe from any thread. */
+  public void setMode(int newMode) {
+    mode = newMode;
+  }
+
+  public int getMode() {
+    return mode;
+  }
 
   private final FloatBuffer objectVertex;
   private final TextureLoader textureLoader = new TextureLoader();
@@ -224,7 +242,7 @@ public class BackgroundMaskFilterRender extends BaseFilterRender {
   protected void drawFilter() {
     // Part 2: grab a small copy of the camera picture for the AI (before our own drawing setup).
     PersonMaskSegmenter segmenter = personSegmenter;
-    if (segmenter != null) {
+    if (segmenter != null && mode != MODE_OFF) {
       try {
         captureForSegmentation(segmenter);
       } catch (Exception e) {
@@ -282,7 +300,8 @@ public class BackgroundMaskFilterRender extends BaseFilterRender {
     GLES20.glUniform1i(uSegHandle, 3);
     GLES20.glActiveTexture(GLES20.GL_TEXTURE3);
     GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, Math.max(segTex, 0));
-    GLES20.glUniform1f(uDebugHandle, DEBUG_VIEW ? 1f : 0f);
+    int m = mode;
+    GLES20.glUniform1f(uDebugHandle, m == MODE_DEBUG ? 1f : (m == MODE_OFF ? 2f : 0f));
     GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
   }
 

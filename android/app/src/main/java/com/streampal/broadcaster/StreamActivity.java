@@ -45,6 +45,8 @@ public class StreamActivity extends AppCompatActivity
 
     private RtmpCamera2 rtmpCamera;
     private static final boolean BG_TEST = true;
+    private BackgroundMaskFilterRender bgFilterRef;
+    private int bgMode = 0;
     private String      rtmpUrl;
     private int         width, height, fps, maxBitrate;
     private boolean     muted  = false;
@@ -131,6 +133,7 @@ public class StreamActivity extends AppCompatActivity
         if (BG_TEST) {
             try {
                 BackgroundMaskFilterRender bgFilter = new BackgroundMaskFilterRender();
+                bgFilterRef = bgFilter;
                 bgFilter.setBackground(BackgroundMaskFilterRender.loadFromAssets(this, "test_background.jpg", 1920));
                 bgFilter.enablePersonSegmentation();
                 rtmpCamera.getGlInterface().setFilter(bgFilter);
@@ -171,6 +174,14 @@ public class StreamActivity extends AppCompatActivity
         Button flipBtn = makeButton("🔄 Flip", "#374151");
         flipBtn.setOnClickListener(v -> { if (rtmpCamera != null) rtmpCamera.switchCamera(); });
 
+        Button bgBtn = makeButton("BG: Off", "#374151");
+        bgBtn.setOnClickListener(v -> {
+            if (bgFilterRef == null) return;
+            bgMode = (bgMode + 1) % 3;
+            bgFilterRef.setMode(bgMode);
+            bgBtn.setText(bgMode == 0 ? "BG: Off" : (bgMode == 1 ? "BG: On" : "BG: Debug"));
+        });
+
         muteBtn = makeButton("🎤 Mute", "#374151");
         muteBtn.setOnClickListener(v -> {
             muted = !muted;
@@ -191,6 +202,7 @@ public class StreamActivity extends AppCompatActivity
         btnParams.setMargins(dp(4), 0, dp(4), 0);
 
         bottomBar.addView(flipBtn, btnParams);
+        bottomBar.addView(bgBtn, btnParams);
         bottomBar.addView(muteBtn, btnParams);
         bottomBar.addView(recordBtn, btnParams);
         bottomBar.addView(stopBtn, btnParams);
