@@ -32,9 +32,10 @@ public class PersonMaskSegmenter {
 
   // How much of each new result is mixed into the running result (1.0 = no smoothing).
   private static final float SMOOTH_NEW = 0.9f;
+  private static final float SMOOTH_FALL = 0.5f;
   // Confidence below LOW becomes background, above HIGH becomes person, in between is a soft edge.
-  private static final float LOW = 0.30f;
-  private static final float HIGH = 0.70f;
+  private static final float LOW = 0.25f;
+  private static final float HIGH = 0.55f;
 
   private final Listener listener;
   private final Segmenter segmenter;
@@ -99,7 +100,8 @@ public class PersonMaskSegmenter {
     buffer.rewind();
     for (int i = 0; i < count; i++) {
       float c = buffer.getFloat();
-      smooth[i] += (c - smooth[i]) * SMOOTH_NEW;
+      float rate = (c > smooth[i]) ? SMOOTH_NEW : SMOOTH_FALL;
+      smooth[i] += (c - smooth[i]) * rate;
       float t = (smooth[i] - LOW) / (HIGH - LOW);
       if (t < 0f) t = 0f;
       if (t > 1f) t = 1f;
