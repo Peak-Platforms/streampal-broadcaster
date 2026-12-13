@@ -44,6 +44,7 @@ public class StreamActivity extends AppCompatActivity
         implements ConnectChecker, SurfaceHolder.Callback {
 
     private RtmpCamera2 rtmpCamera;
+    private static final boolean BG_TEST = true;
     private String      rtmpUrl;
     private int         width, height, fps, maxBitrate;
     private boolean     muted  = false;
@@ -127,6 +128,16 @@ public class StreamActivity extends AppCompatActivity
         openGlView.getHolder().addCallback(this);
 
         rtmpCamera = new RtmpCamera2(openGlView, this);
+        if (BG_TEST) {
+            try {
+                BackgroundMaskFilterRender bgFilter = new BackgroundMaskFilterRender();
+                bgFilter.setBackground(BackgroundMaskFilterRender.loadFromAssets(this, "test_background.jpg", 1920));
+                bgFilter.setMask(BackgroundMaskFilterRender.makeTestOvalMask());
+                rtmpCamera.getGlInterface().setFilter(bgFilter);
+            } catch (Exception e) {
+                android.util.Log.e("BGTEST", "background filter failed", e);
+            }
+        }
         registerControlReceiver();
     }
 
