@@ -135,7 +135,7 @@ public class StreamActivity extends AppCompatActivity
                 BackgroundMaskFilterRender bgFilter = new BackgroundMaskFilterRender();
                 bgFilterRef = bgFilter;
                 bgFilter.setBackground(BackgroundMaskFilterRender.loadFromAssets(this, "test_background.jpg", 1920));
-                bgFilter.enablePersonSegmentation();
+                bgFilter.setMask(BackgroundMaskFilterRender.makeTestOvalMask());
                 rtmpCamera.getGlInterface().setFilter(bgFilter);
             } catch (Exception e) {
                 android.util.Log.e("BGTEST", "background filter failed", e);
@@ -177,9 +177,9 @@ public class StreamActivity extends AppCompatActivity
         Button bgBtn = makeButton("BG: Off", "#374151");
         bgBtn.setOnClickListener(v -> {
             if (bgFilterRef == null) return;
-            bgMode = (bgMode + 1) % 3;
+            bgMode = (bgMode + 1) % 2;
             bgFilterRef.setMode(bgMode);
-            bgBtn.setText(bgMode == 0 ? "BG: Off" : (bgMode == 1 ? "BG: On" : "BG: Debug"));
+            bgBtn.setText(bgMode == 0 ? "BG: Off" : "BG: On");
         });
 
         muteBtn = makeButton("🎤 Mute", "#374151");
