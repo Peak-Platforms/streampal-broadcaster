@@ -518,7 +518,7 @@ public class BackgroundMaskFilterRender extends BaseFilterRender {
     Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     paint.setColor(Color.WHITE);
     paint.setMaskFilter(new BlurMaskFilter(14f, BlurMaskFilter.Blur.NORMAL));
-    canvas.drawOval(new RectF(w * 0.26f, h * 0.04f, w * 0.74f, h * 1.10f), paint);
+    canvas.drawOval(new RectF(w * 0.32f, h * 0.17f, w * 0.68f, h * 1.05f), paint);
     return bitmap;
   }
 }
