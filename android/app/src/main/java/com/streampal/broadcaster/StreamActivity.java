@@ -47,6 +47,7 @@ public class StreamActivity extends AppCompatActivity
     private static final boolean BG_TEST = true;
     private BackgroundMaskFilterRender bgFilterRef;
     private int bgMode = 0;
+    private volatile boolean needBgReapply = false;
     private View overlayView;
     private boolean swallowTouch = false;
     private final Runnable hideControlsRunnable = this::hideControls;
@@ -281,6 +282,7 @@ public class StreamActivity extends AppCompatActivity
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode != REQ_PICK_BG || resultCode != RESULT_OK || data == null || data.getData() == null) return;
         final Uri uri = data.getData();
+        getSharedPreferences("streampal_bg", MODE_PRIVATE).edit().putString("uri", uri.toString()).apply();
         try { getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION); } catch (Exception ignored) { }
         new Thread(() -> {
             android.graphics.Bitmap bmp = BackgroundMaskFilterRender.loadFromUri(this, uri, 1920);
@@ -331,11 +333,33 @@ public class StreamActivity extends AppCompatActivity
 
     @Override public void surfaceChanged(SurfaceHolder h, int f, int w, int ht) {}
     @Override public void surfaceDestroyed(SurfaceHolder holder) {
+        needBgReapply = true;
         if (rtmpCamera.isStreaming()) rtmpCamera.stopStream();
         if (rtmpCamera.isOnPreview()) rtmpCamera.stopPreview();
     }
 
+    private void reapplyBackgroundFilter() {
+        if (!BG_TEST || rtmpCamera == null) return;
+        try {
+            BackgroundMaskFilterRender f = new BackgroundMaskFilterRender();
+            android.graphics.Bitmap bg = null;
+            String savedUri = getSharedPreferences("streampal_bg", MODE_PRIVATE).getString("uri", null);
+            if (savedUri != null) {
+                try { bg = BackgroundMaskFilterRender.loadFromUri(this, Uri.parse(savedUri), 1920); } catch (Exception ignored) { }
+            }
+            if (bg == null) bg = BackgroundMaskFilterRender.loadFromAssets(this, "test_background.jpg", 1920);
+            f.setBackground(bg);
+            f.setMask(BackgroundMaskFilterRender.makeTestOvalMask());
+            f.setMode(bgMode == 2 ? BackgroundMaskFilterRender.MODE_PIP : bgMode);
+            bgFilterRef = f;
+            rtmpCamera.getGlInterface().setFilter(f);
+        } catch (Exception e) {
+            android.util.Log.e("BGTEST", "background filter re-apply failed", e);
+        }
+    }
+
     private void startPreviewAndStream() {
+        if (needBgReapply) { needBgReapply = false; reapplyBackgroundFilter(); }
         try {
             if (!rtmpCamera.isOnPreview()) {
                 rtmpCamera.startPreview(width, height);
