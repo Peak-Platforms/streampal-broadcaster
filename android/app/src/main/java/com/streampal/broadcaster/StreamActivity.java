@@ -47,6 +47,9 @@ public class StreamActivity extends AppCompatActivity
     private static final boolean BG_TEST = true;
     private BackgroundMaskFilterRender bgFilterRef;
     private int bgMode = 0;
+    private View overlayView;
+    private boolean swallowTouch = false;
+    private final Runnable hideControlsRunnable = this::hideControls;
     private volatile boolean userStopped = false;
     private volatile boolean everConnected = false;
     private volatile boolean reconnecting = false;
@@ -218,7 +221,39 @@ public class StreamActivity extends AppCompatActivity
         FrameLayout overlay = new FrameLayout(this);
         overlay.addView(bottomBar);
         overlay.addView(topRight);
+        overlayView = overlay;
+        overlay.postDelayed(hideControlsRunnable, 5000);
         return overlay;
+    }
+
+    private void showControls() {
+        if (overlayView == null) return;
+        overlayView.removeCallbacks(hideControlsRunnable);
+        overlayView.animate().cancel();
+        overlayView.setVisibility(View.VISIBLE);
+        overlayView.setAlpha(1f);
+        overlayView.postDelayed(hideControlsRunnable, 5000);
+    }
+
+    private void hideControls() {
+        if (overlayView == null) return;
+        overlayView.animate().alpha(0f).setDuration(700)
+                .withEndAction(() -> overlayView.setVisibility(View.INVISIBLE));
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent ev) {
+        if (overlayView != null) {
+            if (ev.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                boolean hidden = overlayView.getVisibility() != View.VISIBLE || overlayView.getAlpha() < 0.5f;
+                swallowTouch = hidden;
+                showControls();
+                if (hidden) return true;
+            } else if (swallowTouch) {
+                return true;
+            }
+        }
+        return super.dispatchTouchEvent(ev);
     }
 
     private Button makeButton(String label, String colorHex) {
