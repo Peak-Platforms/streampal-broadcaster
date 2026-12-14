@@ -237,6 +237,7 @@ public class StreamActivity extends AppCompatActivity
 
     private void hideControls() {
         if (overlayView == null) return;
+        if (reconnecting) { overlayView.postDelayed(hideControlsRunnable, 2000); return; }
         overlayView.animate().alpha(0f).setDuration(700)
                 .withEndAction(() -> overlayView.setVisibility(View.INVISIBLE));
     }
@@ -393,7 +394,7 @@ public class StreamActivity extends AppCompatActivity
     }
     @Override public void onConnectionFailed(String reason) {
         if (!userStopped && rtmpCamera != null && rtmpCamera.getStreamClient().reTry(3000, reason)) {
-            reconnecting = true;
+            reconnecting = true; mainHandler.post(this::showControls);
             return;
         }
         reconnecting = false;
