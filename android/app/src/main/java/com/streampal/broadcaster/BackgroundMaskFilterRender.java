@@ -63,6 +63,7 @@ public class BackgroundMaskFilterRender extends BaseFilterRender {
           + "uniform sampler2D uMask;\n"
           + "uniform sampler2D uSeg;\n"
           + "uniform float uDebug;\n"
+          + "uniform mat4 uSTFrag;\n"
           + "varying vec2 vTextureCoord;\n"
           + "varying vec2 vTextureObjectCoord;\n"
           + "void main() {\n"
@@ -81,7 +82,19 @@ public class BackgroundMaskFilterRender extends BaseFilterRender {
           + "  m = max(m, texture2D(uMask, c + vec2(0.7 * g, -0.7 * g)).r);\n"
           + "  m = max(m, texture2D(uMask, c + vec2(-0.7 * g, 0.7 * g)).r);\n"
           + "  vec3 outc = mix(bg.rgb, cam.rgb, m);\n"
-          + "  if (uDebug > 1.5) {\n"
+          + "  if (uDebug > 2.5) {\n"
+          // inset: still picture full frame, camera in a small box (bottom-right) with a white border
+          + "    outc = bg.rgb;\n"
+          + "    vec2 q = vTextureObjectCoord;\n"
+          + "    if (q.x > 0.696 && q.x < 0.974 && q.y > 0.696 && q.y < 0.974) {\n"
+          + "      outc = vec3(1.0);\n"
+          + "      if (q.x > 0.70 && q.x < 0.97 && q.y > 0.70 && q.y < 0.97) {\n"
+          + "        vec2 p = vec2((q.x - 0.70) / 0.27, (q.y - 0.70) / 0.27);\n"
+          + "        vec2 uv = (uSTFrag * vec4(p.x, 1.0 - p.y, 0.0, 1.0)).xy;\n"
+          + "        outc = texture2D(uSampler, uv).rgb;\n"
+          + "      }\n"
+          + "    }\n"
+          + "  } else if (uDebug > 1.5) {\n"
           // off: plain camera picture
           + "    outc = cam.rgb;\n"
           + "  } else if (uDebug > 0.5) {\n"
@@ -123,6 +136,10 @@ public class BackgroundMaskFilterRender extends BaseFilterRender {
   private int uMaskHandle = -1;
   private int uSegHandle = -1;
   private int uDebugHandle = -1;
+  private int uSTFragHandle = -1;
+
+  /** Picture-in-picture: still picture full frame, camera in a small corner box. */
+  public static final int MODE_PIP = 3;
 
   /** Background switched off: plain camera picture, and the AI is not run. */
   public static final int MODE_OFF = 0;
@@ -251,6 +268,7 @@ public class BackgroundMaskFilterRender extends BaseFilterRender {
     uMaskHandle = GLES20.glGetUniformLocation(program, "uMask");
     uSegHandle = GLES20.glGetUniformLocation(program, "uSeg");
     uDebugHandle = GLES20.glGetUniformLocation(program, "uDebug");
+    uSTFragHandle = GLES20.glGetUniformLocation(program, "uSTFrag");
   }
 
   @Override
@@ -295,6 +313,7 @@ public class BackgroundMaskFilterRender extends BaseFilterRender {
 
     GLES20.glUniformMatrix4fv(uMVPMatrixHandle, 1, false, MVPMatrix, 0);
     GLES20.glUniformMatrix4fv(uSTMatrixHandle, 1, false, STMatrix, 0);
+    GLES20.glUniformMatrix4fv(uSTFragHandle, 1, false, STMatrix, 0);
 
     // unit 0: camera image from the previous stage
     GLES20.glUniform1i(uSamplerHandle, 0);
@@ -316,7 +335,7 @@ public class BackgroundMaskFilterRender extends BaseFilterRender {
     GLES20.glActiveTexture(GLES20.GL_TEXTURE3);
     GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, Math.max(segTex, 0));
     int m = mode;
-    GLES20.glUniform1f(uDebugHandle, m == MODE_DEBUG ? 1f : (m == MODE_OFF ? 2f : 0f));
+    GLES20.glUniform1f(uDebugHandle, m == MODE_PIP ? 3f : (m == MODE_DEBUG ? 1f : (m == MODE_OFF ? 2f : 0f)));
     GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
   }
 

@@ -180,9 +180,9 @@ public class StreamActivity extends AppCompatActivity
         Button bgBtn = makeButton("BG: Off", "#374151");
         bgBtn.setOnClickListener(v -> {
             if (bgFilterRef == null) return;
-            bgMode = (bgMode + 1) % 2;
-            bgFilterRef.setMode(bgMode);
-            bgBtn.setText(bgMode == 0 ? "BG: Off" : "BG: On");
+            bgMode = (bgMode + 1) % 3;
+            bgFilterRef.setMode(bgMode == 2 ? BackgroundMaskFilterRender.MODE_PIP : bgMode);
+            bgBtn.setText(bgMode == 0 ? "BG: Off" : (bgMode == 1 ? "BG: Oval" : "BG: Inset"));
         });
 
         muteBtn = makeButton("🎤 Mute", "#374151");
