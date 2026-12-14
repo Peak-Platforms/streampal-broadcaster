@@ -47,6 +47,9 @@ public class StreamActivity extends AppCompatActivity
     private static final boolean BG_TEST = true;
     private BackgroundMaskFilterRender bgFilterRef;
     private int bgMode = 0;
+    private volatile boolean userStopped = false;
+    private volatile boolean everConnected = false;
+    private volatile boolean reconnecting = false;
     private String      rtmpUrl;
     private int         width, height, fps, maxBitrate;
     private boolean     muted  = false;
@@ -266,6 +269,8 @@ public class StreamActivity extends AppCompatActivity
                 rtmpCamera.startPreview(width, height);
             }
             if (rtmpCamera.prepareAudio() && rtmpCamera.prepareVideo(width, height, fps, maxBitrate, 0)) {
+                userStopped = false;
+                if (!everConnected) rtmpCamera.getStreamClient().setReTries(3);
                 rtmpCamera.startStream(rtmpUrl);
                 isLive = true;
                 startStatsTimer();
@@ -334,6 +339,7 @@ public class StreamActivity extends AppCompatActivity
     }
 
     private void stopStream() {
+        userStopped = true;
         isLive = false;
         stopRecording();
         if (statsTimer != null) { statsTimer.cancel(); statsTimer = null; }
@@ -344,12 +350,23 @@ public class StreamActivity extends AppCompatActivity
     }
 
     @Override public void onConnectionStarted(String url) {}
-    @Override public void onConnectionSuccess() { sendEvent(RtmpPlugin.ACTION_CONNECTED, null); }
+    @Override public void onConnectionSuccess() {
+        everConnected = true;
+        reconnecting = false;
+        if (rtmpCamera != null) rtmpCamera.getStreamClient().setReTries(1000000);
+        sendEvent(RtmpPlugin.ACTION_CONNECTED, null);
+    }
     @Override public void onConnectionFailed(String reason) {
+        if (!userStopped && rtmpCamera != null && rtmpCamera.getStreamClient().reTry(3000, reason)) {
+            reconnecting = true;
+            return;
+        }
+        reconnecting = false;
         sendEvent(RtmpPlugin.ACTION_FAILED, reason);
         mainHandler.post(this::finish);
     }
     @Override public void onDisconnect() {
+        if (!userStopped) return; // stopped by minimizing, not by the user
         sendEvent(RtmpPlugin.ACTION_DISCONNECTED, null);
         mainHandler.post(this::finish);
     }
@@ -371,7 +388,7 @@ public class StreamActivity extends AppCompatActivity
                 final long currentBitrate = rtmpCamera.getBitrate();
                 mainHandler.post(() -> {
                     if (bitrateLabel != null) {
-                        bitrateLabel.setText(Math.round(currentBitrate / 1024f) + " kbps");
+                        bitrateLabel.setText(reconnecting ? "Reconnecting..." : Math.round(currentBitrate / 1024f) + " kbps");
                     }
                 });
                 Intent intent = new Intent(RtmpPlugin.ACTION_STATS);
