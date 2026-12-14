@@ -508,6 +508,78 @@ public class BackgroundMaskFilterRender extends BaseFilterRender {
     }
   }
 
+  /**
+   * Loads a picture the person chose from the phone (content Uri). Fixes the photo's rotation,
+   * centre-crops it to 16:9 so it is not stretched, and scales it to maxWidth.
+   * Returns null if it can't be loaded.
+   */
+  public static Bitmap loadFromUri(Context context, android.net.Uri uri, int maxWidth) {
+    try {
+      int rotation = 0;
+      try (InputStream exifIn = context.getContentResolver().openInputStream(uri)) {
+        if (exifIn != null) {
+          android.media.ExifInterface exif = new android.media.ExifInterface(exifIn);
+          int o = exif.getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION,
+              android.media.ExifInterface.ORIENTATION_NORMAL);
+          if (o == android.media.ExifInterface.ORIENTATION_ROTATE_90) rotation = 90;
+          else if (o == android.media.ExifInterface.ORIENTATION_ROTATE_180) rotation = 180;
+          else if (o == android.media.ExifInterface.ORIENTATION_ROTATE_270) rotation = 270;
+        }
+      } catch (Exception ignored) {
+      }
+
+      BitmapFactory.Options bounds = new BitmapFactory.Options();
+      bounds.inJustDecodeBounds = true;
+      try (InputStream in = context.getContentResolver().openInputStream(uri)) {
+        if (in == null) return null;
+        BitmapFactory.decodeStream(in, null, bounds);
+      }
+      if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null;
+      int sample = 1;
+      while (Math.max(bounds.outWidth, bounds.outHeight) / (sample * 2) >= maxWidth * 2) sample *= 2;
+
+      BitmapFactory.Options opts = new BitmapFactory.Options();
+      opts.inSampleSize = sample;
+      Bitmap src;
+      try (InputStream in = context.getContentResolver().openInputStream(uri)) {
+        if (in == null) return null;
+        src = BitmapFactory.decodeStream(in, null, opts);
+      }
+      if (src == null) return null;
+
+      if (rotation != 0) {
+        android.graphics.Matrix m = new android.graphics.Matrix();
+        m.postRotate(rotation);
+        Bitmap rotated = Bitmap.createBitmap(src, 0, 0, src.getWidth(), src.getHeight(), m, true);
+        if (rotated != src) src.recycle();
+        src = rotated;
+      }
+
+      // centre-crop to 16:9
+      float target = 16f / 9f;
+      int cw = src.getWidth();
+      int ch = src.getHeight();
+      if (cw / (float) ch > target) {
+        cw = Math.round(ch * target);
+      } else {
+        ch = Math.round(cw / target);
+      }
+      int x = (src.getWidth() - cw) / 2;
+      int y = (src.getHeight() - ch) / 2;
+      Bitmap cropped = Bitmap.createBitmap(src, x, y, cw, ch);
+      if (cropped != src) src.recycle();
+
+      int outW = Math.min(maxWidth, cropped.getWidth());
+      int outH = Math.round(outW * 9f / 16f);
+      Bitmap scaled = Bitmap.createScaledBitmap(cropped, outW, outH, true);
+      if (scaled != cropped) cropped.recycle();
+      return scaled;
+    } catch (Exception | OutOfMemoryError e) {
+      Log.e(TAG, "loadFromUri failed", e);
+      return null;
+    }
+  }
+
   /** A soft white oval on black, standing in for the person mask during the part 1 test. */
   public static Bitmap makeTestOvalMask() {
     int w = 256;

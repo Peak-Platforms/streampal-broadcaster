@@ -140,7 +140,13 @@ public class StreamActivity extends AppCompatActivity
             try {
                 BackgroundMaskFilterRender bgFilter = new BackgroundMaskFilterRender();
                 bgFilterRef = bgFilter;
-                bgFilter.setBackground(BackgroundMaskFilterRender.loadFromAssets(this, "test_background.jpg", 1920));
+                android.graphics.Bitmap startBg = null;
+                String savedUri = getSharedPreferences("streampal_bg", MODE_PRIVATE).getString("uri", null);
+                if (savedUri != null) {
+                    try { startBg = BackgroundMaskFilterRender.loadFromUri(this, Uri.parse(savedUri), 1920); } catch (Exception ignored) { }
+                }
+                if (startBg == null) startBg = BackgroundMaskFilterRender.loadFromAssets(this, "test_background.jpg", 1920);
+                bgFilter.setBackground(startBg);
                 bgFilter.setMask(BackgroundMaskFilterRender.makeTestOvalMask());
                 rtmpCamera.getGlInterface().setFilter(bgFilter);
             } catch (Exception e) {
@@ -209,6 +215,9 @@ public class StreamActivity extends AppCompatActivity
 
         bottomBar.addView(flipBtn, btnParams);
         bottomBar.addView(bgBtn, btnParams);
+        Button picBtn = makeButton("Pic", "#374151");
+        picBtn.setOnClickListener(v -> pickBackground());
+        bottomBar.addView(picBtn, btnParams);
         bottomBar.addView(muteBtn, btnParams);
         bottomBar.addView(recordBtn, btnParams);
         bottomBar.addView(stopBtn, btnParams);
@@ -255,6 +264,33 @@ public class StreamActivity extends AppCompatActivity
             }
         }
         return super.dispatchTouchEvent(ev);
+    }
+
+    private static final int REQ_PICK_BG = 7411;
+
+    private void pickBackground() {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("image/*");
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        startActivityForResult(i, REQ_PICK_BG);
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQ_PICK_BG || resultCode != RESULT_OK || data == null || data.getData() == null) return;
+        final Uri uri = data.getData();
+        try { getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION); } catch (Exception ignored) { }
+        new Thread(() -> {
+            android.graphics.Bitmap bmp = BackgroundMaskFilterRender.loadFromUri(this, uri, 1920);
+            if (bmp != null && bgFilterRef != null) {
+                bgFilterRef.setBackground(bmp);
+                getSharedPreferences("streampal_bg", MODE_PRIVATE).edit().putString("uri", uri.toString()).apply();
+            } else {
+                runOnUiThread(() -> android.widget.Toast.makeText(this, "Could not load that picture", android.widget.Toast.LENGTH_SHORT).show());
+            }
+        }).start();
     }
 
     private Button makeButton(String label, String colorHex) {
